@@ -1,4 +1,4 @@
-from mswe.env import Episode
+from mswe.env import STOP, Episode
 from mswe.sandbox import run_batch
 
 
@@ -97,7 +97,8 @@ def sampler(llm, temperature=1.0, top_p=1.0, lora=None):
     from vllm.inputs import TokensPrompt
 
     def generate(prompts, max_tokens):
-        params = [SamplingParams(temperature=temperature, top_p=top_p, max_tokens=m) for m in max_tokens]
+        params = [SamplingParams(temperature=temperature, top_p=top_p, max_tokens=m, stop=STOP, include_stop_str_in_output=True)
+                  for m in max_tokens]
         outs = llm.generate([TokensPrompt(prompt_token_ids=p) for p in prompts], params, lora_request=lora, use_tqdm=False)
         return [(o.outputs[0].text, o.outputs[0].token_ids, o.outputs[0].finish_reason) for o in outs]
     return generate

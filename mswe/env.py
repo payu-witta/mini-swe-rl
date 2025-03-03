@@ -57,6 +57,7 @@ Current solution.py:
 WRITE_RE = re.compile(r"<write>\s*(?:```(?:python|py)?[ \t]*\n(.*?)```|(.*?))\s*</write>", re.S | re.I)
 TAG_RE = re.compile(r"<(run_tests|submit)\s*/?>", re.I)
 BLOCK_RE = re.compile(r"```(?:python|py)[ \t]*\n(.*?)```", re.S)
+STOP = ["</write>", "</WRITE>", "<run_tests/>", "<run_tests>", "<submit/>", "<submit>"]
 
 
 def load_tasks(path, limit=None):
@@ -73,7 +74,7 @@ def parse_action(text):
         found = [(0, "write", blocks[-1])] if blocks else []
     if not found:
         return "invalid", None
-    _, kind, code = max(found, key=lambda x: x[0])
+    _, kind, code = min(found, key=lambda x: x[0])
     if kind == "write":
         code = code.strip("\n")
         return ("write", code + "\n") if code.strip() else ("invalid", None)

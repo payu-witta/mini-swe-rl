@@ -15,10 +15,12 @@ def test_parse_write_fenced_and_bare():
     assert parse_action("<write>\ndef f(x):\n    return 1\n</write>") == ("write", "def f(x):\n    return 1\n")
 
 
-def test_parse_tags():
+def test_parse_tags_and_first_action_wins():
     assert parse_action("Let me check. <run_tests/>") == ("run_tests", None)
     assert parse_action("<run_tests>") == ("run_tests", None)
     assert parse_action("<RUN_TESTS/>") == ("run_tests", None)
+    assert parse_action("First <run_tests/> then\n<submit/>") == ("run_tests", None)
+    assert parse_action(FIX + "\n<submit/>")[0] == "write"
 
 
 def test_bare_code_block_counts_as_write():
