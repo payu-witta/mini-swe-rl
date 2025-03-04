@@ -1,0 +1,10 @@
+torch==2.5.1
+transformers==4.49.0
+peft==0.14.0
+accelerate==1.4.0
+vllm==0.7.3
+pandas==2.2.3
+pyarrow==19.0.1
+pytest==8.3.4
+matplotlib==3.10.0
+scipy==1.15.2
