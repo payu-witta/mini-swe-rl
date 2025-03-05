@@ -359,6 +359,9 @@ def main():
     mb = set_timeouts(mbppplus(raw), args.workers)
     files["mbppplus"] = pick_bugs(mb, "mbppplus", TRAIN_FAMILIES, rng, args.workers)
     hef = set_timeouts(humanevalfix(raw), args.workers)
+    res = run_batch([dict(code=r["buggy"], tests=r["visible"], atol=r["atol"], timeout=10.0) for r in hef], args.workers)
+    hef = [r for r, x in zip(hef, res) if x["passed"] < x["total"] or x["load_error"]]
+    print(f"humanevalfix: {len(hef)} bugs fail a visible test", flush=True)
     files["humanevalfix"] = [dict(task(r, "humanevalfix", r["buggy"], r["bug"]), visible_source=r["visible_source"]) for r in hef]
 
     summary = {}
