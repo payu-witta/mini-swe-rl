@@ -62,6 +62,16 @@ def test_episode_runs_out_of_turns():
     assert e.code == TASK["buggy"]
 
 
+def test_code_outside_write_is_flagged():
+    e = Episode(TASK, max_turns=4)
+    e.act("Fixed:\n```python\ndef f(x):\n    return x * 2\n```\n<run_tests/>")
+    obs = e.observe({"load_error": None, "passed": 0, "total": 2, "results": [{"ok": False, "got": "3"}] * 2})
+    assert obs.startswith("Note: solution.py was not changed") and "Ran 2 visible tests" in obs
+    assert e.code == TASK["buggy"]
+    e.act("```python\n" + TASK["buggy"] + "```\n<run_tests/>")
+    assert "ignored_code" not in e.turns[-1]
+
+
 def test_identical_write_is_reported():
     e = Episode(TASK, max_turns=4)
     e.act("<write>\n" + TASK["buggy"] + "</write>")

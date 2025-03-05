@@ -125,6 +125,8 @@ class Episode:
             turn["same"] = code == self.code
             self.code = code
             turn["code"] = code
+        elif any(b.strip() != self.code.strip() for b in BLOCK_RE.findall(text)):
+            turn["ignored_code"] = True
         self.turns.append(turn)
         left = self.max_turns - len(self.turns)
         if kind == "submit" or self.mode == "single":
@@ -150,6 +152,8 @@ class Episode:
                 obs += f" Warning: it does not parse: SyntaxError: {e.msg} (line {e.lineno})."
         else:
             obs = "No valid action found. End your reply with exactly one of <run_tests/>, <write>...</write> or <submit/>."
+        if turn.get("ignored_code"):
+            obs = "Note: solution.py was not changed. A code block in your reasoning does not edit the file, only <write> does.\n\n" + obs
         turn["obs"] = obs + tail
         return turn["obs"]
 
