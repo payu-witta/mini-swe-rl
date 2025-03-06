@@ -81,7 +81,8 @@ run() {
     echo "[$(stamp)] s0_setup start, commit $COMMIT"
     TAR=$D/repo/mswe_$COMMIT.tar.gz
     [ -s $TAR ] || { echo "$TAR is not on Drive"; exit 1; }
-    ID=$(gzip -dc $TAR | git get-tar-commit-id)
+    # gzip gets SIGPIPE when get-tar-commit-id stops reading
+    ID=$(gzip -dc $TAR | git get-tar-commit-id || true)
     case $ID in
         $COMMIT*) echo "code is commit $ID" ;;
         *) echo "the tarball holds commit ${ID:-unknown}, the notebook expects $COMMIT"; exit 1 ;;
