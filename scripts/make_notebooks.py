@@ -111,9 +111,10 @@ run() {
         echo "benchmark copied and hash-checked"
     fi
     python -m pytest -q -p no:cacheprovider > $LOGS/pytest.txt 2>&1 || { tail -n 30 $LOGS/pytest.txt; exit 1; }
+    PT=$(grep -E "[0-9]+ passed" $LOGS/pytest.txt | tail -n 1)
     GPU=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | head -n 1)
     df -h /content | tail -n 1
-    mark s0_setup "commit $COMMIT, $GPU, $(nproc) CPUs, $(free -g | awk '/^Mem:/ {print $2}') GB RAM, versions $V"
+    mark s0_setup "commit $COMMIT, $GPU, $(nproc) CPUs, $(free -g | awk '/^Mem:/ {print $2}') GB RAM, versions $V, pytest: $PT"
 }
 live s0_setup
 run 2>&1 | tee -a $LOGS/s0_setup.log
