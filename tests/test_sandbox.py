@@ -19,6 +19,12 @@ def test_pass_and_wrong_output():
     assert (r["passed"], r["total"]) == (1, 2)
 
 
+def test_each_test_is_timed():
+    r = run_tests("import time\ndef f(x):\n    time.sleep(x)\n    return x\n", [t("f(0)", "0"), t("f(0.3)", "0.3")])
+    a, b = (x["secs"] for x in r["results"])
+    assert a < 0.1 and 0.25 < b < 2
+
+
 def test_runtime_error_reports_line():
     r = run_tests("def f(x):\n    y = 1\n    return x[5]\n", [t("f([1])", "1")])
     assert r["results"][0]["error"].startswith("IndexError")

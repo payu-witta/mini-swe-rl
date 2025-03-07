@@ -20,6 +20,11 @@ SAFE_NODES = (ast.Expression, ast.Constant, ast.List, ast.Tuple, ast.Set, ast.Di
 SAFE_CALLS = {"float", "set", "frozenset", "tuple", "complex"}
 SAFE_ENV = {"inf": math.inf, "nan": math.nan, "float": float, "set": set, "frozenset": frozenset, "tuple": tuple,
             "complex": complex, "__builtins__": {}}
+SLOW = 0.5
+
+
+def passes(x):
+    return x["passed"] == x["total"] and max((t.get("secs", 0.0) for t in x["results"]), default=0.0) <= SLOW
 
 
 def safe_value(node):
@@ -203,8 +208,9 @@ def clusters(rows):
 
 def verify_refs(rows, workers):
     res = run_batch([dict(code=r["reference"], tests=r["tests"], timeout=30.0) for r in rows], workers)
-    ok = [dict(r, timeout=max(10.0, round(5 * x["secs"], 1))) for r, x in zip(rows, res) if x["passed"] == x["total"]]
-    print(f"kodcode references passing all tests: {len(ok)}/{len(rows)}", flush=True)
+    ok = [dict(r, timeout=max(10.0, round(5 * x["secs"], 1))) for r, x in zip(rows, res) if passes(x)]
+    slow = sum(x["passed"] == x["total"] for x in res) - len(ok)
+    print(f"kodcode references passing all tests: {len(ok)}/{len(rows)} ({slow} more too slow on a test)", flush=True)
     return ok
 
 
@@ -314,8 +320,9 @@ def humanevalfix(raw):
 def set_timeouts(rows, workers):
     t0 = time.time()
     res = run_batch([dict(code=r["reference"], tests=r["hidden"], atol=r["atol"], timeout=120.0) for r in rows], workers)
-    out = [dict(r, timeout=max(10.0, round(5 * x["secs"], 1))) for r, x in zip(rows, res) if x["passed"] == x["total"]]
-    print(f"hidden-suite reference check: {len(out)}/{len(rows)} pass ({time.time() - t0:.0f}s)", flush=True)
+    out = [dict(r, timeout=max(10.0, round(5 * x["secs"], 1))) for r, x in zip(rows, res) if passes(x)]
+    slow = sum(x["passed"] == x["total"] for x in res) - len(out)
+    print(f"hidden-suite reference check: {len(out)}/{len(rows)} pass, {slow} more too slow on a test ({time.time() - t0:.0f}s)", flush=True)
     return out
 
 

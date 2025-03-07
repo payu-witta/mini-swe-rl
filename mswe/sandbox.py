@@ -9,7 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 RUNNER = r'''
-import builtins, contextlib, io, json, math, signal, sys, traceback
+import builtins, contextlib, io, json, math, signal, sys, time, traceback
 
 payload = json.loads(sys.stdin.read())
 nonce = payload["nonce"]
@@ -107,14 +107,16 @@ for t in payload["tests"]:
         exp = eval(t["expected"], {}, consts)
         if alarm:
             signal.setitimer(signal.ITIMER_REAL, payload["test_timeout"])
+        t0 = time.perf_counter()
         with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
             got = eval(t["call"], ns, consts)
+        secs = round(time.perf_counter() - t0, 4)
         if alarm:
             signal.setitimer(signal.ITIMER_REAL, 0)
         if same(got, exp, payload["atol"]):
-            emit({"ok": True})
+            emit({"ok": True, "secs": secs})
         else:
-            emit({"ok": False, "got": repr(got)[:300]})
+            emit({"ok": False, "got": repr(got)[:300], "secs": secs})
     except TestTimeout:
         emit({"ok": False, "error": "Timeout"})
     except BaseException as e:
