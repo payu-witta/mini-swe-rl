@@ -240,6 +240,81 @@ mark %s "$(tail -n 6 $D/runs/eval/%s/summary.jsonl | tr '\\n' ' ')"
 """ % (name, source, EVAL_FILES, flags, stage, name)
 
 
+def grpo(stage, run, flags=""):
+    return """
+gpu_free
+G=$D/runs/grpo/%s
+if [ ! -f $G/ckpt/state.pt ] && [ -f $G/metrics.jsonl ] && [ $(wc -l < $G/metrics.jsonl) -ge 10 ]; then
+    echo "error: $G logs $(wc -l < $G/metrics.jsonl) steps but has no checkpoint, so a restart would wipe them"
+    exit 1
+fi
+python -m mswe.train_grpo --out $G --steps 100 --gpu-mem $GPU_MEM --micro-tokens $MICRO%s
+[ -d $G/adapter_step100 ] || { echo "error: $G/adapter_step100 is missing"; exit 1; }
+V=$(python -c "import json; print(', '.join(f'step {r[\\"step\\"]} {r[\\"solve\\"]:.3f}' for r in map(json.loads, open('$G/val.jsonl'))))")
+mark %s "val solve: $V"
+""" % (run, flags, stage)
+
+
+def nb02(commit):
+    stages = [("s1_grpo", "GRPO, multi-turn, seed 0, 100 steps of 16 tasks x 8 (about 7 h, resumes from the last "
+               "10-step checkpoint)", grpo("s1_grpo", "multi_s0")),
+              ("s2_eval", "evaluate the step 100 adapter on every held-out file, k=4 (about 2.5 h)",
+               evaluate("s2_eval", "grpo_multi_s0", "$D/runs/grpo/multi_s0/adapter_step100"))]
+    intro = ("Trains Qwen2.5-Coder-1.5B-Instruct with multi-turn GRPO on the repair benchmark for 100 steps, then evaluates "
+             "the final adapter on every held-out file.\n\nRuntime: L4. Use Run all. It can run at the same time as nb03 in "
+             "a second session. Checkpoints go to Drive every 10 steps, so after a disconnect reconnect and use Run all "
+             "again to resume.\n\nIt only writes under `MyDrive/mini-swe-rl` and on the runtime's local disk.")
+    return notebook(commit, "nb02", "nb02: GRPO run", intro, stages)
+
+
+def sample(stage, name, flags=""):
+    return """
+gpu_free
+rm -rf /content/shards
+mkdir -p /content/shards
+split -l 500 -d --additional-suffix=.jsonl $B/train.jsonl /content/shards/train_
+S=$D/runs/samples/%s
+python -m mswe.evaluate --name %s --out $D/runs/samples --tasks /content/shards/train_*.jsonl --k 4 --temperature 1.0 --top-p 1.0 --save-tokens solved%s
+N=$(python -c "import glob, json; eps = [json.loads(l) for p in sorted(glob.glob('$S/train_??.jsonl')) for l in open(p)]; ok = {e['task_id'] for e in eps if e['solved']}; print(len(eps), 'episodes, solve', round(sum(e['solved'] for e in eps) / len(eps), 4), 'with', len(ok), 'tasks solved at least once')")
+mark %s "$N"
+""" % (name, name, flags, stage)
+
+
+def sft(stage, run, samples):
+    return """
+gpu_free
+O=$D/runs/sft/%s
+python -m mswe.train_sft --data $D/runs/samples/%s/train_??.tokens.jsonl --out $O --micro-tokens $MICRO
+C=$(python -c "import json; c = json.load(open('$O/config.json')); print(c['examples'], 'episodes from', c['tasks'], 'tasks')")
+mark %s "$C, last step $(tail -n 1 $O/metrics.jsonl)"
+""" % (run, samples, stage)
+
+
+def nb03(commit):
+    timing = """
+gpu_free
+if python -m mswe.evaluate --model Qwen/Qwen2.5-Coder-7B-Instruct --name timing_7b --out $D/runs/eval --tasks $B/val.jsonl --limit 64 --k 4 --gpu-mem 0.9 --grade-writes; then
+    mark s1_teacher_timing "$(tail -n 1 $D/runs/eval/timing_7b/summary.jsonl)"
+else
+    mark s1_teacher_timing "failed with exit $?, see the log, the RFT stages do not need it"
+fi
+"""
+    stages = [("s1_teacher_timing", "time Qwen2.5-Coder-7B-Instruct on the first 64 val tasks, k=4 (about 20 min)", timing),
+              ("s2_rft_sample", "sample the base 1.5B 4 times per training task at T=1.0 and keep the solved episodes "
+               "(about 4 h, 6 resumable shards)", sample("s2_rft_sample", "base_t1")),
+              ("s3_rft_train", "fine-tune a LoRA on up to 2 solved episodes per task, 2 epochs (about 1 h)",
+               sft("s3_rft_train", "rft_s0", "base_t1")),
+              ("s4_rft_eval", "evaluate the RFT adapter on every held-out file, k=4 (about 2.5 h)",
+               evaluate("s4_rft_eval", "rft_s0", "$D/runs/sft/rft_s0/adapter"))]
+    intro = ("Times the 7B teacher on a slice of val, then builds the rejection-sampling fine-tuning (RFT) baseline: the base "
+             "1.5B samples 4 episodes per training task (11,836 episodes, close to the 12,800 that 100 GRPO steps sample), "
+             "a LoRA is fine-tuned on its solved episodes, and the result is evaluated on every held-out file.\n\n"
+             "Runtime: L4. Use Run all. It can run at the same time as nb02 in a second session. Finished stages and "
+             "finished shards are skipped, so after a disconnect reconnect and use Run all again.\n\n"
+             "It only writes under `MyDrive/mini-swe-rl` and on the runtime's local disk.")
+    return notebook(commit, "nb03", "nb03: 7B timing and RFT baseline", intro, stages)
+
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -248,7 +323,9 @@ def main():
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(exist_ok=True)
-    for name, nb in (("nb01_benchmark_base.ipynb", nb01(args.commit)),):
+    for name, nb in (("nb01_benchmark_base.ipynb", nb01(args.commit)),
+                     ("nb02_grpo.ipynb", nb02(args.commit)),
+                     ("nb03_rft.ipynb", nb03(args.commit))):
         (out / name).write_text(json.dumps(nb, indent=1) + "\n", encoding="utf-8")
         print("wrote", out / name)
 
