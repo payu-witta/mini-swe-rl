@@ -125,6 +125,7 @@ STAGE = """
 source /content/colab_env.sh
 set -eo pipefail
 if [ -f $M/{name}.ok ]; then echo "{name} passed earlier: $(cat $M/{name}.ok)"; exit 0; fi
+for s in {needs}; do [ -f $M/$s.ok ] || {{ echo "error: $s has not passed yet, run its cell first"; exit 1; }}; done
 run() {{
     trap 'echo "error: exit $? at line $LINENO: $BASH_COMMAND"' ERR
     echo "[$(stamp)] {name} start, commit $COMMIT, gpu $GPU_GB GB"
@@ -164,9 +165,11 @@ def indent(body):
 def notebook(commit, run, title, intro, stages):
     cells = [cell("markdown", f"# {title}\n\n{intro}"), cell("code", MOUNT), cell("code", ENV.format(commit=commit, run=run)),
              cell("markdown", "## s0_setup (every session, about 4 min)"), cell("code", SETUP)]
+    prev = []
     for name, heading, body in stages:
         cells.append(cell("markdown", f"## {name}: {heading}"))
-        cells.append(cell("code", STAGE.format(name=name, body=indent(body))))
+        cells.append(cell("code", STAGE.format(name=name, needs=" ".join(prev), body=indent(body))))
+        prev.append(name)
     names = ["s0_setup"] + [s[0] for s in stages]
     cells += [cell("markdown", "## Done"), cell("code", DONE.format(run=run, stages=names))]
     meta = {"accelerator": "GPU", "colab": {"provenance": [], "machine_shape": "hm", "gpuType": "L4"},
