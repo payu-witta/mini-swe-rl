@@ -1,8 +1,11 @@
+import random
+import statistics
+
 import pytest
 import torch
 
 from mswe.policy import TARGETS, batches, collate, per_token, token_logprobs
-from mswe.train_grpo import advantages, task_batch
+from mswe.train_grpo import advantages, reward, task_batch
 
 
 def test_advantages_zero_for_uniform_groups():
@@ -15,6 +18,45 @@ def test_advantages_zero_for_uniform_groups():
 def test_advantages_scaled_and_unscaled():
     assert advantages([1, 0], 2) == [1.0, -1.0]
     assert advantages([1, 0], 2, scale=False) == [0.5, -0.5]
+
+
+def test_advantages_without_floor_match_the_outcome_only_formula():
+    rng = random.Random(0)
+    rewards = [float(rng.random() < 0.3) for _ in range(800)]
+    old = []
+    for i in range(0, 800, 8):
+        g = rewards[i:i + 8]
+        mean, std = sum(g) / 8, statistics.pstdev(g)
+        old += [0.0 if std == 0 else (r - mean) / std for r in g]
+    assert any(old) and advantages(rewards, 8) == old
+
+
+def test_reward_solved_ignores_submit_and_turns():
+    ep = {"solved": True, "submitted": False, "n_turns": 8}
+    assert reward(ep, "solved", 8) == 1.0
+    assert reward({**ep, "solved": False, "submitted": True}, "solved", 8) == 0.0
+
+
+def test_reward_submit_pays_only_solved_and_submitted():
+    ep = {"solved": True, "submitted": True, "n_turns": 8}
+    assert reward(ep, "submit", 8) == 1.0
+    assert reward({**ep, "n_turns": 2}, "submit", 8) == pytest.approx(1.12)
+    assert reward({**ep, "submitted": False}, "submit", 8) == 0.0
+    assert reward({**ep, "solved": False, "n_turns": 1}, "submit", 8) == 0.0
+
+
+def test_floor_leaves_mixed_groups_and_damps_all_paid_groups():
+    floor = 7 ** 0.5 / 8
+    mixed = [1.12, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    assert advantages(mixed, 8, floor=floor) == advantages(mixed, 8)
+    one = [1.0] + [0.0] * 7
+    assert advantages(one, 8, floor=floor) == pytest.approx(advantages(one, 8))
+    paid = [1.12, 1.12, 1.1, 1.1, 1.0, 1.0, 1.0, 1.0]
+    adv = advantages(paid, 8, floor=floor)
+    assert adv == pytest.approx([(r - 1.055) / floor for r in paid])
+    assert adv[0] > adv[2] > 0 > adv[4] and max(map(abs, adv)) < 0.2
+    assert advantages([0.0] * 8, 8, floor=floor) == [0.0] * 8
+    assert advantages([1.06] * 8, 8, floor=floor) == [0.0] * 8
 
 
 def test_task_batch_covers_each_epoch_once():

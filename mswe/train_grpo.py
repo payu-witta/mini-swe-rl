@@ -14,13 +14,23 @@ from mswe.policy import batches, collate, load_policy, per_token, token_logprobs
 from mswe.rollout import engine, lora_request, rollout, sampler
 
 
-def advantages(rewards, group, scale=True):
+TURN_BONUS = 0.02
+
+
+def reward(e, kind, max_turns):
+    if kind == "solved":
+        return float(e["solved"])
+    paid = e["solved"] and e["submitted"]
+    return 1.0 + TURN_BONUS * (max_turns - e["n_turns"]) if paid else 0.0
+
+
+def advantages(rewards, group, scale=True, floor=0.0):
     out = []
     for i in range(0, len(rewards), group):
         g = rewards[i:i + group]
         mean = sum(g) / len(g)
         std = statistics.pstdev(g)
-        out += [0.0 if std == 0 else (r - mean) / (std if scale else 1.0) for r in g]
+        out += [0.0 if std == 0 else (r - mean) / (max(std, floor) if scale else 1.0) for r in g]
     return out
 
 
@@ -83,6 +93,7 @@ def summarize(eps):
         "writes": sum(e["n_writes"] for e in eps) / n,
         "invalid": sum(e["n_invalid"] for e in eps) / n,
         "submit": sum(e["submitted"] for e in eps) / n,
+        "solve_submit": sum(e["solved"] and e["submitted"] for e in eps) / n,
         "gen_tokens": sum(e["gen_tokens"] for e in eps) / n
     }
 
@@ -114,6 +125,7 @@ def main():
     ap.add_argument("--alpha", type=int, default=64)
     ap.add_argument("--kl", type=float, default=0.0)
     ap.add_argument("--no-std", action="store_true")
+    ap.add_argument("--reward", default="solved", choices=["solved", "submit"])
     ap.add_argument("--temperature", type=float, default=1.0)
     ap.add_argument("--mode", default="multi", choices=["multi", "single"])
     ap.add_argument("--max-turns", type=int, default=8)
@@ -170,13 +182,15 @@ def main():
         tasks = [t for t in task_batch(train, step, args.tasks_per_step, args.seed) for _ in range(args.group)]
         eps = rollout(tasks, gen, tok, args.max_turns, args.max_tokens, args.max_len, args.mode)
         t1 = time.time()
-        rewards = [float(e["solved"]) for e in eps]
-        adv = advantages(rewards, args.group, scale=not args.no_std)
+        rewards = [reward(e, args.reward, args.max_turns) for e in eps]
+        floor = (args.group - 1) ** 0.5 / args.group if args.reward == "submit" else 0.0
+        adv = advantages(rewards, args.group, scale=not args.no_std, floor=floor)
         groups = [rewards[i:i + args.group] for i in range(0, len(rewards), args.group)]
         stats = policy_step(model, opt, eps, adv, args)
         t2 = time.time()
         row = {"step": step + 1, **summarize(eps), **stats, "lr": opt.param_groups[0]["lr"],
-               "mixed_groups": sum(0 < sum(g) < len(g) for g in groups) / len(groups),
+               "reward": sum(rewards) / len(rewards),
+               "mixed_groups": sum(0 < sum(r > 0 for r in g) < len(g) for g in groups) / len(groups),
                "rollout_s": round(t1 - t0, 1), "train_s": round(t2 - t1, 1)}
         append(out / "metrics.jsonl", row)
         print(json.dumps({k: round(v, 4) if isinstance(v, float) else v for k, v in row.items()}), flush=True)
