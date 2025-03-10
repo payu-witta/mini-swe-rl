@@ -315,6 +315,19 @@ fi
     return notebook(commit, "nb03", "nb03: 7B timing and RFT baseline", intro, stages)
 
 
+def nb04(commit):
+    stages = [("s1_grpo", "GRPO with the submit reward, multi-turn, seed 0, 100 steps of 16 tasks x 8 (about 6 h, resumes "
+               "from the last 10-step checkpoint)", grpo("s1_grpo", "submit_s0", " --reward submit")),
+              ("s2_eval", "evaluate the step 100 adapter on every held-out file, k=4 (about 2 h)",
+               evaluate("s2_eval", "grpo_submit_s0", "$D/runs/grpo/submit_s0/adapter_step100"))]
+    intro = ("Repeats the GRPO run of nb02 with a different reward: an episode is paid only when it is solved and ends "
+             "with a submit, with a small bonus for every unused action. Seed, steps and all other settings are those of "
+             "nb02. The final adapter is then evaluated on every held-out file.\n\nRuntime: L4. Use Run all. Checkpoints "
+             "go to Drive every 10 steps, so after a disconnect reconnect and use Run all again to resume.\n\n"
+             "It only writes under `MyDrive/mini-swe-rl` and on the runtime's local disk.")
+    return notebook(commit, "nb04", "nb04: GRPO run with the submit reward", intro, stages)
+
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -325,7 +338,8 @@ def main():
     out.mkdir(exist_ok=True)
     for name, nb in (("nb01_benchmark_base.ipynb", nb01(args.commit)),
                      ("nb02_grpo.ipynb", nb02(args.commit)),
-                     ("nb03_rft.ipynb", nb03(args.commit))):
+                     ("nb03_rft.ipynb", nb03(args.commit)),
+                     ("nb04_grpo_submit.ipynb", nb04(args.commit))):
         (out / name).write_text(json.dumps(nb, indent=1) + "\n", encoding="utf-8")
         print("wrote", out / name)
 
