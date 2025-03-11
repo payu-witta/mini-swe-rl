@@ -328,6 +328,32 @@ def nb04(commit):
     return notebook(commit, "nb04", "nb04: GRPO run with the submit reward", intro, stages)
 
 
+def nb05(commit):
+    single = " --mode single"
+    multi = "$D/runs/grpo/multi_s0/adapter_step100"
+    stages = [("s1_base_single", "evaluate the untrained 1.5B with the single-turn prompt on every held-out file, k=4 "
+               "(about 35 min)", evaluate("s1_base_single", "base_single", flags=single)),
+              ("s2_rft_single", "evaluate the RFT adapter of nb03 with the single-turn prompt (about 35 min)",
+               evaluate("s2_rft_single", "rft_s0_single", "$D/runs/sft/rft_s0/adapter", single)),
+              ("s3_grpo_multi_single", "evaluate the GRPO adapter of nb02 with the single-turn prompt (about 35 min)",
+               evaluate("s3_grpo_multi_single", "grpo_multi_s0_single", multi, single)),
+              ("s4_grpo_single", "GRPO with single-turn episodes, seed 0, 100 steps of 16 tasks x 8 (about 2.5 h, resumes "
+               "from the last 10-step checkpoint)", grpo("s4_grpo_single", "single_s0", single)),
+              ("s5_grpo_single_eval", "evaluate the single-turn GRPO adapter with the single-turn prompt (about 35 min)",
+               evaluate("s5_grpo_single_eval", "grpo_single_s0", "$D/runs/grpo/single_s0/adapter_step100", single)),
+              ("s6_counts", "evaluate the GRPO adapter of nb02 in multi-turn mode with test feedback reduced to pass and "
+               "fail counts (about 1.5 h)", evaluate("s6_counts", "grpo_multi_s0_counts", multi, " --feedback counts"))]
+    intro = ("Fair baselines and ablations for the finished runs. The untrained model, the RFT adapter and the GRPO "
+             "adapter of nb02 are evaluated with a single-turn prompt that contains no example function. GRPO is trained "
+             "once more with single-turn episodes (same seed and settings as nb02) and evaluated the same way. Last, the "
+             "GRPO adapter of nb02 is evaluated in multi-turn mode with test feedback reduced to pass and fail counts.\n\n"
+             "Runtime: L4. Use Run all. It needs the adapters of nb02 and nb03 on Drive and can run at the same time as "
+             "nb04 in a second session. Finished stages and finished evaluation files are skipped, and the training stage "
+             "resumes from its last checkpoint, so after a disconnect reconnect and use Run all again.\n\n"
+             "It only writes under `MyDrive/mini-swe-rl` and on the runtime's local disk.")
+    return notebook(commit, "nb05", "nb05: single-turn baselines, single-turn GRPO and counts-only feedback", intro, stages)
+
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -339,7 +365,8 @@ def main():
     for name, nb in (("nb01_benchmark_base.ipynb", nb01(args.commit)),
                      ("nb02_grpo.ipynb", nb02(args.commit)),
                      ("nb03_rft.ipynb", nb03(args.commit)),
-                     ("nb04_grpo_submit.ipynb", nb04(args.commit))):
+                     ("nb04_grpo_submit.ipynb", nb04(args.commit)),
+                     ("nb05_baselines_ablations.ipynb", nb05(args.commit))):
         (out / name).write_text(json.dumps(nb, indent=1) + "\n", encoding="utf-8")
         print("wrote", out / name)
 
