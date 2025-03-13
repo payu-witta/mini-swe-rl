@@ -2,9 +2,12 @@ import argparse
 import ast
 import collections
 import functools
+import io
 import itertools
 import json
 import re
+import tokenize
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +17,8 @@ OOD = ["mbppplus", "humanevalfix"]
 LABELS = {"val": "Val (KodCode)", "test_id": "Test-ID", "test_heldout_ops": "Held-out bug types",
           "test_multi": "Two bugs", "mbppplus": "MBPP+", "humanevalfix": "HumanEvalFix"}
 CODES = {"write": "W", "run_tests": "T", "invalid": "I", "submit": "S"}
+POPULATIONS = {"clean": 0.5, "all": 2.0, "strict": 0.3}
+SKIP = {tokenize.NEWLINE, tokenize.NL, tokenize.INDENT, tokenize.DEDENT, tokenize.COMMENT, tokenize.ENDMARKER}
 
 
 def load(root, name, file):
@@ -170,6 +175,48 @@ def canon(code):
         return ast.dump(strip_docstrings(ast.parse(code)))
     except (SyntaxError, ValueError, RecursionError):
         return None
+
+
+@functools.lru_cache(maxsize=None)
+def shingles(code, n=5):
+    tree = ast.parse(ast.unparse(strip_docstrings(ast.parse(code))))
+    sites, imported = [], set()
+    for x in ast.walk(tree):
+        if isinstance(x, (ast.Import, ast.ImportFrom)):
+            imported.update((a.asname or a.name).split(".")[0] for a in x.names)
+        elif isinstance(x, ast.Name):
+            sites.append((x.lineno, x.col_offset, x, "id", isinstance(x.ctx, ast.Store)))
+        elif isinstance(x, ast.arg):
+            sites.append((x.lineno, x.col_offset, x, "arg", True))
+        elif isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            sites.append((x.lineno, x.col_offset, x, "name", True))
+        elif isinstance(x, ast.ExceptHandler) and x.name:
+            sites.append((x.type.end_lineno, x.type.end_col_offset, x, "name", True))
+    defined = {getattr(x, f) for _, _, x, f, d in sites if d} - imported
+    names = {}
+    for _, _, x, f, _ in sorted(sites, key=lambda s: s[:2]):
+        if getattr(x, f) in defined:
+            setattr(x, f, names.setdefault(getattr(x, f), f"v{len(names)}"))
+    for x in ast.walk(tree):
+        if isinstance(x, (ast.Global, ast.Nonlocal)):
+            x.names = [names.get(v, v) for v in x.names]
+    toks = [t.string for t in tokenize.generate_tokens(io.StringIO(ast.unparse(tree)).readline) if t.type not in SKIP]
+    return frozenset(tuple(toks[i:i + n]) for i in range(len(toks) - n + 1))
+
+
+def similarity(tasks, train):
+    sets = [shingles(t["reference"]) for t in train]
+    index = collections.defaultdict(list)
+    for j, s in enumerate(sets):
+        for g in s:
+            index[g].append(j)
+    out = {}
+    for t in tasks:
+        q = shingles(t["reference"])
+        hits = collections.Counter(j for g in q for j in index.get(g, ()))
+        best, j = max(((c / (len(q) + len(sets[j]) - c), -j) for j, c in hits.items()), default=(0.0, None))
+        out[t["id"]] = (best, None if j is None else train[-j]["id"])
+    return out
 
 
 def same_as_reference(e, tasks):
@@ -360,37 +407,49 @@ def main():
     ap.add_argument("--bench", default="data/benchmark")
     ap.add_argument("--models", nargs="+", required=True)
     ap.add_argument("--out", default="results/summary.json")
+    ap.add_argument("--similarity", default="results/similarity.jsonl")
     args = ap.parse_args()
+    warnings.simplefilter("ignore", SyntaxWarning)
     names = ["val"] + FILES
     tasks = load_tasks(args.bench, names)
+    sim = similarity(tasks.values(), list(load_tasks(args.bench, ["train"]).values()))
+    Path(args.similarity).parent.mkdir(parents=True, exist_ok=True)
+    with open(args.similarity, "w", encoding="utf-8", newline="\n") as f:
+        for t in tasks.values():
+            row = {"file": t["split"], "task_id": t["id"], "similarity": round(sim[t["id"]][0], 6), "train_id": sim[t["id"]][1]}
+            f.write(json.dumps(row) + "\n")
     pairs = [(a, b) for b, a in itertools.combinations(args.models, 2)]
-    summary = {"models": {m: {} for m in args.models}, "pairs": {f"{a} vs {b}": {} for a, b in pairs}}
+    summary = {p: {"models": {m: {} for m in args.models}, "pairs": {f"{a} vs {b}": {} for a, b in pairs}} for p in POPULATIONS}
     diffs = collections.defaultdict(dict)
     for f in names:
         loaded = {m: load(args.eval, m, f) for m in args.models}
-        keep = [t for t in tasks.values() if t["split"] == f]
-        groups = clusters(keep)
-        eps = {m: v for m, v in loaded.items() if v}
-        for name, e in eps.items():
-            summary["models"][name][f] = describe(e, tasks, groups)
-        for a, b in pairs:
-            if a in eps and b in eps:
-                summary["pairs"][f"{a} vs {b}"][f], diffs[f"{a} vs {b}"][f] = compare(eps[a], eps[b], groups)
-    for pair, files in summary["pairs"].items():
-        tested = [f for f in FILES if f in files]
-        for key in ("solve", "solve_cluster"):
-            for f, p in zip(tested, holm([files[f][key]["p"] for f in tested])):
-                files[f][key]["p_holm"] = p
-        d = diffs[pair]
-        files["ood_gap"] = {f: unpaired(d["test_id"], d[f]) for f in OOD if f in d and "test_id" in d}
+        for pop, limit in POPULATIONS.items():
+            keep = [t for t in tasks.values() if t["split"] == f and sim[t["id"]][0] < limit]
+            ids = {t["id"] for t in keep}
+            groups = clusters(keep)
+            eps = {m: [e for e in v if e["task_id"] in ids] for m, v in loaded.items() if v}
+            for name, e in eps.items():
+                summary[pop]["models"][name][f] = describe(e, tasks, groups)
+            for a, b in pairs:
+                if a in eps and b in eps:
+                    summary[pop]["pairs"][f"{a} vs {b}"][f], diffs[pop, f"{a} vs {b}"][f] = compare(eps[a], eps[b], groups)
+    for pop in POPULATIONS:
+        for pair, files in summary[pop]["pairs"].items():
+            tested = [f for f in FILES if f in files]
+            for key in ("solve", "solve_cluster"):
+                for f, p in zip(tested, holm([files[f][key]["p"] for f in tested])):
+                    files[f][key]["p_holm"] = p
+            d = diffs[pop, pair]
+            files["ood_gap"] = {f: unpaired(d["test_id"], d[f]) for f in OOD if f in d and "test_id" in d}
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(summary, indent=1) + "\n")
-    rows = [(name, [fmt(files[f]["solve"], *files[f]["ci"]["solve"]) if f in files else "" for f in FILES])
-            for name, files in summary["models"].items()]
-    table("Solve rate", "model", rows)
-    rows = [(pair, [fmt(*[files[f]["solve"][k] for k in ("diff", "lo", "hi")]) + f" p={files[f]['solve']['p_holm']:.4f}" if f in files else ""
-                    for f in FILES]) for pair, files in summary["pairs"].items()]
-    table("Paired difference, Holm p", "difference", rows)
+    for pop, title in (("clean", "Clean subset (code similarity to train below 0.5), primary"), ("all", "All tasks, as originally run")):
+        rows = [(name, [fmt(files[f]["solve"], *files[f]["ci"]["solve"]) if f in files else "" for f in FILES])
+                for name, files in summary[pop]["models"].items()]
+        table(f"{title}: solve rate", "model", rows)
+        rows = [(pair, [fmt(*[files[f]["solve"][k] for k in ("diff", "lo", "hi")]) + f" p={files[f]['solve']['p_holm']:.4f}" if f in files else ""
+                        for f in FILES]) for pair, files in summary[pop]["pairs"].items()]
+        table(f"{title}: paired difference, Holm p", "difference", rows)
 
 
 if __name__ == "__main__":

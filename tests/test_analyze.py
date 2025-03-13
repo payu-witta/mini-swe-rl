@@ -136,6 +136,23 @@ def test_patterns_and_anytime_describe_the_action_sequence():
     assert an.anytime(eps, max_turns=4) == pytest.approx([1 / 3, 1 / 3, 1 / 3, 1.0])
 
 
+def test_similarity_ignores_names_and_docstrings_and_reports_the_closest_train_task():
+    twin = 'def g(value):\n    """Other words."""\n    return value + 1\n'
+    other = "def h(xs):\n    total = 0\n    for x in xs:\n        if x % 2 == 0:\n            total += x\n    return total\n"
+    train = [dict(TASK, id="far", reference=other), dict(TASK, id="twin", reference=twin), dict(TASK, id="twin2", reference=twin)]
+    sim = an.similarity([TASK, dict(TASK, id="u", reference=other.replace("total", "acc").replace("== 0", "== 1"))], train)
+    assert sim["t"] == (1.0, "twin")
+    assert sim["u"][1] == "far" and 0.5 < sim["u"][0] < 1.0
+    assert an.similarity([TASK], [dict(TASK, id="none", reference="LIMIT = 10\n")])["t"] == (0.0, None)
+
+
+def test_shingles_keep_builtins_imports_and_attributes():
+    a = an.shingles("import math\n\ndef f(xs):\n    return math.floor(len(xs) / 2)\n")
+    b = an.shingles("import math\n\ndef g(items):\n    return math.floor(len(items) / 2)\n")
+    c = an.shingles("import math\n\ndef g(items):\n    return math.ceil(max(items) / 2)\n")
+    assert a == b and a != c
+
+
 def test_reactions_count_the_action_after_a_visible_test_run():
     def run(obs):
         return {"action": "run_tests", "obs": obs}
