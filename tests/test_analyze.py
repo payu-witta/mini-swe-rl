@@ -1,5 +1,6 @@
 import pytest
 
+from mswe.env import BLOCK_RE, SYSTEM
 from scripts import analyze as an
 
 REF = 'def f(x):\n    """Add one."""\n    return x + 1\n'
@@ -73,6 +74,13 @@ def test_metrics_separate_first_write_retention_and_recovery():
     assert m["turns"] == pytest.approx(15 / 6)
 
 
+def test_later_writes_same_counts_rewrites_that_leave_the_file_as_it_is():
+    e = ep("t", "wTwTw")
+    e["turns"][2]["same"] = True
+    assert an.metrics([e, ep("t", "W")])["later_writes_same"] == pytest.approx(1 / 2)
+    assert an.EXAMPLE == BLOCK_RE.findall(SYSTEM)[-1].splitlines()[0]
+
+
 def test_rates_give_one_value_per_task():
     eps = [ep("a", "WS"), ep("a", "Ww"), ep("b", "wTW"), ep("b", "TT")]
     assert an.by_task(eps, an.RATES["solve"]) == {"a": 0.5, "b": 0.5}
@@ -92,6 +100,7 @@ def test_matched_recovery_keeps_tasks_where_both_models_missed_the_first_write()
 def test_failure_categories_follow_the_fixed_order():
     assert an.failure(ep("t", "TT", reason="context")) == "context"
     assert an.failure(ep("t", "TTI")) == "no_write"
+    assert an.failure(ep("t", "w", code="def total(xs):\n    return sum(xs)\n"), TASK) == "prompt_example"
     assert an.failure(dict(ep("t", "w"), unchanged=True)) == "unchanged"
     assert an.failure(ep("t", "w", code="# same program\n" + BUGGY.replace("Add one.", "Subtract.")), TASK) == "unchanged"
     assert an.failure(ep("t", "w", code="def f(x:\n"), TASK) == "syntax_error"

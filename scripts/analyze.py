@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+EXAMPLE = "def total(xs):"
 FILES = ["test_id", "test_heldout_ops", "test_multi", "mbppplus", "humanevalfix"]
 OOD = ["mbppplus", "humanevalfix"]
 LABELS = {"val": "Val (KodCode)", "test_id": "Test-ID", "test_heldout_ops": "Held-out bug types",
@@ -242,6 +243,8 @@ def failure(e, task=None):
         return "context"
     if e["n_writes"] == 0:
         return "no_write"
+    if task and EXAMPLE in e["final_code"] and EXAMPLE not in task["buggy"]:
+        return "prompt_example"
     c = canon(e["final_code"])
     if e["unchanged"] or (task and c is not None and c == canon(task["buggy"])):
         return "unchanged"
@@ -287,6 +290,7 @@ def metrics(eps, tasks=None):
     right_first = [e for e, ok in zip(first, first_ok) if ok]
     solved = [e for e in eps if e["solved"]]
     tested = [tested_last(e) for e in first]
+    later = [t["same"] for e in first for t in [x for x in e["turns"] if x["action"] == "write"][1:]]
     regress = 0
     for e in eps:
         oks = [t.get("hidden_ok") for t in e["turns"] if t["action"] == "write"]
@@ -311,6 +315,7 @@ def metrics(eps, tasks=None):
         "invalid": float(np.mean([e["n_invalid"] for e in eps])),
         "submit": float(np.mean([e["submitted"] for e in eps])),
         "tested_after_last_write": float(np.mean(tested)) if tested else 0.0,
+        "later_writes_same": float(np.mean(later)) if later else 0.0,
         "gen_tokens": float(np.mean([e["gen_tokens"] for e in eps]))
     }
     if tasks:
@@ -441,6 +446,11 @@ def main():
                     files[f][key]["p_holm"] = p
             d = diffs[pop, pair]
             files["ood_gap"] = {f: unpaired(d["test_id"], d[f]) for f in OOD if f in d and "test_id" in d}
+        for m in args.models:
+            files = summary[pop]["models"][m]
+            if any(f in files for f in FILES):
+                files["prompt_example"] = {f: files[f]["failures"].get("prompt_example", {"episodes": 0})["episodes"] / files[f]["episodes"]
+                                           for f in FILES if f in files}
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(summary, indent=1) + "\n")
     for pop, title in (("clean", "Clean subset (code similarity to train below 0.5), primary"), ("all", "All tasks, as originally run")):
@@ -450,6 +460,9 @@ def main():
         rows = [(pair, [fmt(*[files[f]["solve"][k] for k in ("diff", "lo", "hi")]) + f" p={files[f]['solve']['p_holm']:.4f}" if f in files else ""
                         for f in FILES]) for pair, files in summary[pop]["pairs"].items()]
         table(f"{title}: paired difference, Holm p", "difference", rows)
+        rows = [(name, [f"{100 * files['prompt_example'][f]:.1f} / {100 * files[f]['no_write']:.1f}" if f in files else "" for f in FILES])
+                for name, files in summary[pop]["models"].items() if "prompt_example" in files]
+        table(f"{title}: share of episodes that end on the system prompt's example / that never write", "model", rows)
 
 
 if __name__ == "__main__":
