@@ -15,6 +15,7 @@ import numpy as np
 EXAMPLE = "def total(xs):"
 FILES = ["test_id", "test_heldout_ops", "test_multi", "mbppplus", "humanevalfix"]
 OOD = ["mbppplus", "humanevalfix"]
+KODCODE = ["test_id", "test_heldout_ops", "test_multi"]
 LABELS = {"val": "Val (KodCode)", "test_id": "Test-ID", "test_heldout_ops": "Held-out bug types",
           "test_multi": "Two bugs", "mbppplus": "MBPP+", "humanevalfix": "HumanEvalFix"}
 CODES = {"write": "W", "run_tests": "T", "invalid": "I", "submit": "S"}
@@ -394,6 +395,58 @@ def compare(a, b, groups):
     return out, np.array([ta[k] - tb[k] for k in sorted(set(ta) & set(tb))])
 
 
+def facts(e, file):
+    acts = [t["action"] for t in e["turns"]]
+    fw = first_write(e)
+    after = acts[acts.index("write") + 1:] if "write" in acts else []
+    writes = [t for t in e["turns"] if t["action"] == "write"]
+    return {"task_id": e["task_id"], "file": file, "solved": e["solved"], "submitted": e["submitted"], "turns": e["n_turns"],
+            "tests": e["n_tests"], "wrote": fw is not None, "wrong": fw is False, "tested_last": tested_last(e),
+            "direct": e["submitted"] and "run_tests" not in after and "write" not in after, "tested": "run_tests" in after,
+            "attempt": any(not t["same"] for t in writes[1:])}
+
+
+def among(rows, key, refs, cond=lambda r: True):
+    sel = [r for r in rows if cond(r)]
+    if not sel:
+        return None
+    return *bootstrap([r[key] for r in sel], groups=[refs[r["task_id"]] for r in sel]), len(sel)
+
+
+def reading(d, lo, hi, size=0.05):
+    if lo > 0:
+        return "supported" if d >= size else "positive_below_size"
+    if hi < 0:
+        return "reversed"
+    return "null_bounded" if -size < lo and hi < size else "null"
+
+
+def pooled(rows, refs):
+    kod = [r for r in rows if r["file"] in KODCODE and r["wrong"]]
+    solved = lambda r: r["solved"]
+    return {
+        "tests": {"episodes": len(rows), "references": len({refs[r["task_id"]] for r in rows}),
+                  "submit_given_solved": among(rows, "submitted", refs, solved), "turns": among(rows, "turns", refs),
+                  "turns_solved": among(rows, "turns", refs, solved), "turns_unsolved": among(rows, "turns", refs, lambda r: not r["solved"]),
+                  "tests": among(rows, "tests", refs), "tested_after_last_write": among(rows, "tested_last", refs, lambda r: r["wrote"])},
+        "kodcode": {"tasks": len({r["task_id"] for r in kod}), "recovery": among(kod, "solved", refs), "direct_submit": among(kod, "direct", refs),
+                    "tested_after_first_write": among(kod, "tested", refs), "attempt": among(kod, "attempt", refs),
+                    "recovery_given_attempt": among(kod, "solved", refs, lambda r: r["attempt"]),
+                    "recovery_not_direct": among(kod, "solved", refs, lambda r: not r["direct"])}
+    }
+
+
+def pooled_pair(a, b, refs):
+    wrong = lambda r: r["file"] in KODCODE and r["wrong"]
+    out = matched(a, b, wrong, groups=refs)
+    if out is None:
+        return None
+    out["unmatched"] = among(a, "solved", refs, wrong)[0] - among(b, "solved", refs, wrong)[0]
+    out["reading"] = reading(out["diff"], out["lo"], out["hi"])
+    out["unresolved"] = bool(out["lo"] > 0 > out["unmatched"] or out["hi"] < 0 < out["unmatched"])
+    return out
+
+
 def fmt(m, lo, hi, scale=100, digits=1):
     return f"{scale * m:.{digits}f} [{scale * lo:.{digits}f}, {scale * hi:.{digits}f}]"
 
@@ -423,9 +476,11 @@ def main():
         for t in tasks.values():
             row = {"file": t["split"], "task_id": t["id"], "similarity": round(sim[t["id"]][0], 6), "train_id": sim[t["id"]][1]}
             f.write(json.dumps(row) + "\n")
+    refs = {t["id"]: f"{t['source']}/{t['problem_id']}" for t in tasks.values()}
     pairs = [(a, b) for b, a in itertools.combinations(args.models, 2)]
     summary = {p: {"models": {m: {} for m in args.models}, "pairs": {f"{a} vs {b}": {} for a, b in pairs}} for p in POPULATIONS}
     diffs = collections.defaultdict(dict)
+    pool = collections.defaultdict(list)
     for f in names:
         loaded = {m: load(args.eval, m, f) for m in args.models}
         for pop, limit in POPULATIONS.items():
@@ -435,6 +490,8 @@ def main():
             eps = {m: [e for e in v if e["task_id"] in ids] for m, v in loaded.items() if v}
             for name, e in eps.items():
                 summary[pop]["models"][name][f] = describe(e, tasks, groups)
+                if f in FILES:
+                    pool[pop, name] += [facts(x, f) for x in e]
             for a, b in pairs:
                 if a in eps and b in eps:
                     summary[pop]["pairs"][f"{a} vs {b}"][f], diffs[pop, f"{a} vs {b}"][f] = compare(eps[a], eps[b], groups)
@@ -447,10 +504,15 @@ def main():
             d = diffs[pop, pair]
             files["ood_gap"] = {f: unpaired(d["test_id"], d[f]) for f in OOD if f in d and "test_id" in d}
         for m in args.models:
-            files = summary[pop]["models"][m]
-            if any(f in files for f in FILES):
+            if pool[pop, m]:
+                files = summary[pop]["models"][m]
+                files["pooled"] = pooled(pool[pop, m], refs)
                 files["prompt_example"] = {f: files[f]["failures"].get("prompt_example", {"episodes": 0})["episodes"] / files[f]["episodes"]
                                            for f in FILES if f in files}
+        for a, b in pairs:
+            if pool[pop, a] and pool[pop, b]:
+                files = summary[pop]["pairs"][f"{a} vs {b}"]
+                files["pooled"] = pooled_pair(pool[pop, a], pool[pop, b], refs)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(summary, indent=1) + "\n")
     for pop, title in (("clean", "Clean subset (code similarity to train below 0.5), primary"), ("all", "All tasks, as originally run")):
@@ -460,6 +522,19 @@ def main():
         rows = [(pair, [fmt(*[files[f]["solve"][k] for k in ("diff", "lo", "hi")]) + f" p={files[f]['solve']['p_holm']:.4f}" if f in files else ""
                         for f in FILES]) for pair, files in summary[pop]["pairs"].items()]
         table(f"{title}: paired difference, Holm p", "difference", rows)
+        share = lambda x: fmt(*x[:3]) if x else ""
+        count = lambda x: fmt(*x[:3], 1, 2) if x else ""
+        rows = [(name, [share(p["tests"]["submit_given_solved"]), count(p["tests"]["turns"]), count(p["tests"]["turns_solved"]),
+                        count(p["tests"]["turns_unsolved"]), share(p["kodcode"]["recovery"]), share(p["kodcode"]["attempt"]),
+                        share(p["kodcode"]["recovery_given_attempt"])])
+                for name, files in summary[pop]["models"].items() for p in [files.get("pooled")] if p]
+        cols = ["Submitted, of solved", "Actions", "Actions, solved", "Actions, unsolved", "Recovery", "Attempt rate", "Recovery after an attempt"]
+        table(f"{title}: pooled over the five test files (first four columns) and the three KodCode test files, intervals over references", "model", rows, cols)
+        rows = [(pair, [fmt(p["diff"], p["lo"], p["hi"]) + f" p={p['p']:.4f}", str(p["tasks"]), str(p["units"]),
+                        p["reading"] + (", unresolved" if p["unresolved"] else ""), f"{100 * p['unmatched']:.1f}"])
+                for pair, files in summary[pop]["pairs"].items() for p in [files.get("pooled")] if p]
+        cols = ["Matched recovery difference", "Tasks", "References", "Reading", "Unmatched difference"]
+        table(f"{title}: matched recovery pooled over the three KodCode test files, intervals over references", "difference", rows, cols)
         rows = [(name, [f"{100 * files['prompt_example'][f]:.1f} / {100 * files[f]['no_write']:.1f}" if f in files else "" for f in FILES])
                 for name, files in summary[pop]["models"].items() if "prompt_example" in files]
         table(f"{title}: share of episodes that end on the system prompt's example / that never write", "model", rows)

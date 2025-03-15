@@ -186,3 +186,82 @@ def test_split_gain_assigns_the_gain_to_the_component_that_changed():
     assert sum(v[0] for v in out.values()) == pytest.approx(1.0 - 0.25)
     assert all(v[0] > 0 for v in out.values())
 
+
+def test_facts_describe_what_follows_the_first_write():
+    f = an.facts(ep("t", "wIS"), "test_id")
+    assert (f["wrong"], f["direct"], f["tested"], f["attempt"], f["turns"]) == (True, True, False, False, 3)
+    f = an.facts(ep("t", "TwTwS"), "test_id")
+    assert (f["wrong"], f["direct"], f["tested"], f["attempt"], f["tests"]) == (True, False, True, True, 2)
+    again = ep("t", "wTw")
+    again["turns"][2]["same"] = True
+    f = an.facts(again, "test_id")
+    assert (f["attempt"], f["tested"], f["tested_last"]) == (False, True, False)
+    f = an.facts(ep("t", "TS"), "test_id")
+    assert (f["wrote"], f["wrong"]) == (False, False)
+    f = an.facts(ep("t", "WS"), "mbppplus")
+    assert (f["wrote"], f["wrong"], f["file"]) == (True, False, "mbppplus")
+
+
+def test_among_pools_episodes_and_resamples_references():
+    rows = [{"task_id": t, "solved": s, "turns": n} for t, s, n in (("a", True, 2), ("a", False, 8), ("b", True, 4), ("c", False, 8))]
+    refs = {"a": "r1", "b": "r1", "c": "r2"}
+    assert an.among(rows, "turns", refs, lambda r: r["solved"]) == (3.0, 3.0, 3.0, 2)
+    v, lo, hi, n = an.among(rows, "solved", refs)
+    assert (v, lo, n) == (0.5, 0.0, 4) and hi == pytest.approx(2 / 3)
+    assert an.among(rows, "turns", refs, lambda r: r["turns"] > 8) is None
+
+
+def test_reading_covers_the_registered_outcomes():
+    assert an.reading(0.06, 0.01, 0.11) == "supported"
+    assert an.reading(0.05, 0.001, 0.1) == "supported"
+    assert an.reading(0.03, 0.01, 0.05) == "positive_below_size"
+    assert an.reading(-0.04, -0.08, -0.001) == "reversed"
+    assert an.reading(0.01, -0.03, 0.049) == "null_bounded"
+    assert an.reading(0.03, -0.01, 0.07) == "null"
+    assert an.reading(-0.03, -0.05, 0.0) == "null"
+
+
+def test_pooled_uses_every_test_file_for_actions_and_the_kodcode_files_for_recovery():
+    refs = {"a": "kodcode/1", "b": "kodcode/1", "c": "mbppplus/1"}
+    rows = [an.facts(ep("a", "wTWS"), "test_id"), an.facts(ep("b", "wTw"), "test_multi"), an.facts(ep("c", "wS"), "mbppplus"),
+            an.facts(ep("c", "WS"), "mbppplus")]
+    out = an.pooled(rows, refs)
+    t, k = out["tests"], out["kodcode"]
+    assert (t["episodes"], t["references"]) == (4, 2)
+    assert t["submit_given_solved"][0] == 1.0 and t["submit_given_solved"][3] == 2
+    assert (t["turns"][0], t["turns_solved"][0], t["turns_unsolved"][0], t["tests"][0]) == (2.75, 3.0, 2.5, 0.5)
+    assert t["tested_after_last_write"][0] == 0.0
+    assert (k["tasks"], k["recovery"][0], k["recovery"][3]) == (2, 0.5, 2)
+    assert (k["direct_submit"][0], k["tested_after_first_write"][0], k["attempt"][0]) == (0.0, 1.0, 1.0)
+    assert (k["recovery_given_attempt"][0], k["recovery_not_direct"][0]) == (0.5, 0.5)
+    direct = an.pooled([an.facts(ep("a", "wS"), "test_id"), an.facts(ep("a", "wTW"), "test_id")], refs)["kodcode"]
+    assert (direct["direct_submit"][0], direct["recovery"][0], direct["recovery_not_direct"][0]) == (0.5, 0.5, 1.0)
+    assert direct["recovery_not_direct"][3] == 1
+
+
+def test_pooled_pair_matches_tasks_over_the_kodcode_files():
+    refs = {"a": "kodcode/1", "b": "kodcode/2", "c": "kodcode/3", "d": "mbppplus/1"}
+    a = [an.facts(ep("a", "wW"), "test_id"), an.facts(ep("b", "wW"), "test_multi"), an.facts(ep("c", "W"), "test_id"), an.facts(ep("d", "ww"), "mbppplus")]
+    b = [an.facts(ep("a", "ww"), "test_id"), an.facts(ep("b", "wW"), "test_multi"), an.facts(ep("c", "ww"), "test_id"), an.facts(ep("d", "wW"), "mbppplus")]
+    out = an.pooled_pair(a, b, refs)
+    assert (out["diff"], out["tasks"], out["units"], out["a"], out["b"]) == (0.5, 2, 2, 1.0, 0.5)
+    assert out["unmatched"] == pytest.approx(1.0 - 1 / 3)
+    assert (out["lo"], out["hi"], out["reading"], out["unresolved"]) == (0.0, 1.0, "null", False)
+    assert an.pooled_pair(a[2:], b, refs) is None
+
+
+def test_pooled_pair_flags_a_matched_gain_with_an_unmatched_loss():
+    refs = {"x": "kodcode/1", "y": "kodcode/2", "z": "kodcode/3"}
+    a = [an.facts(ep("x", "wW"), "test_id")] + [an.facts(ep("y", "ww"), "test_id")] * 3
+    b = [an.facts(ep("x", "ww"), "test_id")] + [an.facts(ep("z", "wW"), "test_id")] * 2
+    out = an.pooled_pair(a, b, refs)
+    assert (out["diff"], out["lo"], out["tasks"], out["reading"]) == (1.0, 1.0, 1, "supported")
+    assert out["unmatched"] == pytest.approx(1 / 4 - 2 / 3) and out["unresolved"]
+
+
+def test_tables_take_their_own_columns_and_number_format(capsys):
+    assert an.fmt(0.5, 0.4, 0.6) == "50.0 [40.0, 60.0]"
+    assert an.fmt(7.1, 7.05, 7.154, 1, 2) == "7.10 [7.05, 7.15]"
+    an.table("Pooled", "model", [("base", ["1", "2"])], ["A", "B"])
+    assert capsys.readouterr().out.splitlines()[3:] == ["| model | A | B |", "|---|---|---|", "| base | 1 | 2 |"]
+
