@@ -16,6 +16,8 @@ EXAMPLE = "def total(xs):"
 FILES = ["test_id", "test_heldout_ops", "test_multi", "mbppplus", "humanevalfix"]
 OOD = ["mbppplus", "humanevalfix"]
 KODCODE = ["test_id", "test_heldout_ops", "test_multi"]
+DROP = {"supported": "clear_drop", "positive_below_size": "drop_below_size", "reversed": "rise", "null": "no_drop_shown",
+        "null_bounded": "no_drop_shown"}
 LABELS = {"val": "Val (KodCode)", "test_id": "Test-ID", "test_heldout_ops": "Held-out bug types",
           "test_multi": "Two bugs", "mbppplus": "MBPP+", "humanevalfix": "HumanEvalFix"}
 CODES = {"write": "W", "run_tests": "T", "invalid": "I", "submit": "S"}
@@ -395,15 +397,16 @@ def compare(a, b, groups):
     return out, np.array([ta[k] - tb[k] for k in sorted(set(ta) & set(tb))])
 
 
-def facts(e, file):
+def facts(e, file, i=0):
     acts = [t["action"] for t in e["turns"]]
     fw = first_write(e)
     after = acts[acts.index("write") + 1:] if "write" in acts else []
     writes = [t for t in e["turns"] if t["action"] == "write"]
-    return {"task_id": e["task_id"], "file": file, "solved": e["solved"], "submitted": e["submitted"], "turns": e["n_turns"],
-            "tests": e["n_tests"], "wrote": fw is not None, "wrong": fw is False, "tested_last": tested_last(e),
+    code = writes[0].get("code") if writes else None
+    return {"task_id": e["task_id"], "file": file, "i": i, "solved": e["solved"], "submitted": e["submitted"], "turns": e["n_turns"],
+            "tests": e["n_tests"], "wrote": fw is not None, "wrong": fw is False, "first_ok": fw is True, "tested_last": tested_last(e),
             "direct": e["submitted"] and "run_tests" not in after and "write" not in after, "tested": "run_tests" in after,
-            "attempt": any(not t["same"] for t in writes[1:])}
+            "attempt": any(not t["same"] for t in writes[1:]), "first": code if code is None else hash(code)}
 
 
 def among(rows, key, refs, cond=lambda r: True):
@@ -444,6 +447,43 @@ def pooled_pair(a, b, refs):
     out["unmatched"] = among(a, "solved", refs, wrong)[0] - among(b, "solved", refs, wrong)[0]
     out["reading"] = reading(out["diff"], out["lo"], out["hi"])
     out["unresolved"] = bool(out["lo"] > 0 > out["unmatched"] or out["hi"] < 0 < out["unmatched"])
+    return out
+
+
+def equivalence(lo, hi, margin=0.05):
+    if -margin < lo and hi < margin:
+        return "equivalent" if lo <= 0 <= hi else "equivalent_positive" if lo > 0 else "equivalent_negative"
+    return "better" if lo > 0 else "worse" if hi < 0 else "inconclusive"
+
+
+def drop(d, lo, hi):
+    return DROP[reading(-d, -hi, -lo)]
+
+
+def cross(a, b, refs):
+    out = {}
+    for name, files in {**{f: [f] for f in FILES}, "kodcode": KODCODE}.items():
+        ta = by_task([r for r in a if r["file"] in files])
+        tb = by_task([r for r in b if r["file"] in files], lambda r: r["first_ok"])
+        if set(ta) & set(tb):
+            out[name] = paired(ta, tb, groups=refs if name == "kodcode" else None)
+            out[name]["reading"] = equivalence(out[name]["lo"], out[name]["hi"])
+    return out
+
+
+def same_start(a, b, refs, share=0.9):
+    other = {(r["file"], r["i"], r["task_id"]): r for r in b if r["file"] in KODCODE}
+    both = {k: (r, other[k]) for r in a for k in [(r["file"], r["i"], r["task_id"])] if k in other}
+    if not both:
+        return None
+    same = {k: v for k, v in both.items() if v[0]["first"] is not None and v[0]["first"] == v[1]["first"]}
+    out = {"episodes": len(both), "same_first_write": len(same) / len(both)}
+    wrong = {k: v for k, v in same.items() if v[0]["wrong"] and v[1]["wrong"]}
+    if out["same_first_write"] >= share and wrong:
+        ta, tb = {k: float(x["solved"]) for k, (x, _) in wrong.items()}, {k: float(y["solved"]) for k, (_, y) in wrong.items()}
+        d = paired(ta, tb, groups={k: refs[k[2]] for k in wrong})
+        d["pairs"] = d.pop("tasks")
+        out.update(d, a=float(np.mean(list(ta.values()))), b=float(np.mean(list(tb.values()))), reading=drop(d["diff"], d["lo"], d["hi"]))
     return out
 
 
@@ -491,7 +531,7 @@ def main():
             for name, e in eps.items():
                 summary[pop]["models"][name][f] = describe(e, tasks, groups)
                 if f in FILES:
-                    pool[pop, name] += [facts(x, f) for x in e]
+                    pool[pop, name] += [facts(x, f, i) for i, x in enumerate(loaded[name]) if x["task_id"] in ids]
             for a, b in pairs:
                 if a in eps and b in eps:
                     summary[pop]["pairs"][f"{a} vs {b}"][f], diffs[pop, f"{a} vs {b}"][f] = compare(eps[a], eps[b], groups)
@@ -507,12 +547,17 @@ def main():
             if pool[pop, m]:
                 files = summary[pop]["models"][m]
                 files["pooled"] = pooled(pool[pop, m], refs)
+                kod = [r for r in pool[pop, m] if r["file"] in KODCODE]
+                files["pooled_first_write"] = {"first_ok": among(kod, "first_ok", refs), "solve": among(kod, "solved", refs)}
                 files["prompt_example"] = {f: files[f]["failures"].get("prompt_example", {"episodes": 0})["episodes"] / files[f]["episodes"]
                                            for f in FILES if f in files}
         for a, b in pairs:
             if pool[pop, a] and pool[pop, b]:
                 files = summary[pop]["pairs"][f"{a} vs {b}"]
                 files["pooled"] = pooled_pair(pool[pop, a], pool[pop, b], refs)
+                files["solve_minus_first_ok"] = cross(pool[pop, a], pool[pop, b], refs)
+                files["recovery_drop"] = files["pooled"] and drop(*[files["pooled"][k] for k in ("diff", "lo", "hi")])
+                files["same_start"] = same_start(pool[pop, a], pool[pop, b], refs)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(summary, indent=1) + "\n")
     for pop, title in (("clean", "Clean subset (code similarity to train below 0.5), primary"), ("all", "All tasks, as originally run")):
@@ -538,6 +583,15 @@ def main():
         rows = [(name, [f"{100 * files['prompt_example'][f]:.1f} / {100 * files[f]['no_write']:.1f}" if f in files else "" for f in FILES])
                 for name, files in summary[pop]["models"].items() if "prompt_example" in files]
         table(f"{title}: share of episodes that end on the system prompt's example / that never write", "model", rows)
+        cell = lambda x: fmt(x["diff"], x["lo"], x["hi"]) + " " + x["reading"] if x else ""
+        rows = [(pair, [cell(c.get(f)) for f in FILES + ["kodcode"]]) for pair, files in summary[pop]["pairs"].items()
+                for c in [files.get("solve_minus_first_ok")] if c]
+        cols = [LABELS[f] for f in FILES] + ["Three KodCode files, by reference"]
+        table(f"{title}: solve rate of the first model minus first-write accuracy of the second, paired by task", "difference", rows, cols)
+        rows = [(pair, [files["recovery_drop"] or "", f"{100 * s['same_first_write']:.1f}", cell(s) if "diff" in s else "", str(s.get("pairs", ""))])
+                for pair, files in summary[pop]["pairs"].items() for s in [files.get("same_start")] if s]
+        cols = ["Matched recovery read as a drop", "Same first write, % of episodes", "Recovery difference, same wrong first write", "Episode pairs"]
+        table(f"{title}: recovery of the first model against the second on the three KodCode test files", "difference", rows, cols)
 
 
 if __name__ == "__main__":

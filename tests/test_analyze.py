@@ -265,3 +265,62 @@ def test_tables_take_their_own_columns_and_number_format(capsys):
     an.table("Pooled", "model", [("base", ["1", "2"])], ["A", "B"])
     assert capsys.readouterr().out.splitlines()[3:] == ["| model | A | B |", "|---|---|---|", "| base | 1 | 2 |"]
 
+
+def test_facts_keep_the_position_and_the_first_write():
+    e = ep("t", "wTW")
+    e["turns"][0]["code"] = "x = 1\n"
+    e["turns"][2]["code"] = "x = 2\n"
+    f = an.facts(e, "test_id", 5)
+    g = an.facts(dict(e, turns=e["turns"][:1]), "test_id", 6)
+    assert (f["i"], f["first_ok"], g["i"]) == (5, False, 6) and f["first"] == g["first"] is not None
+    assert an.facts(ep("t", "W"), "test_id")["first_ok"] and an.facts(ep("t", "W"), "test_id")["first"] is None
+    assert an.facts(ep("t", "TT"), "test_id")["first"] is None
+
+
+def test_equivalence_reads_an_interval_against_the_margin():
+    assert an.equivalence(-0.02, 0.03) == "equivalent"
+    assert an.equivalence(0.01, 0.04) == "equivalent_positive"
+    assert an.equivalence(-0.04, -0.01) == "equivalent_negative"
+    assert an.equivalence(0.01, 0.07) == "better"
+    assert an.equivalence(-0.09, -0.02) == "worse"
+    assert an.equivalence(-0.06, 0.02) == "inconclusive"
+    assert an.equivalence(-0.05, 0.02) == "inconclusive"
+
+
+def test_drop_names_the_four_recovery_outcomes():
+    assert an.drop(-0.07, -0.11, -0.02) == "clear_drop"
+    assert an.drop(-0.05, -0.08, -0.001) == "clear_drop"
+    assert an.drop(-0.03, -0.05, -0.01) == "drop_below_size"
+    assert an.drop(-0.02, -0.06, 0.01) == "no_drop_shown"
+    assert an.drop(0.01, -0.02, 0.04) == "no_drop_shown"
+    assert an.drop(0.04, 0.01, 0.08) == "rise"
+
+
+def test_cross_sets_the_solve_rate_of_one_model_against_the_first_write_of_the_other():
+    refs = {"a": "kodcode/1", "b": "kodcode/1", "c": "mbppplus/1"}
+    single = [an.facts(ep("a", "W"), "test_id"), an.facts(ep("a", "w"), "test_id"), an.facts(ep("b", "W"), "test_multi"), an.facts(ep("c", "w"), "mbppplus")]
+    multi = [an.facts(ep("a", "wTW"), "test_id"), an.facts(ep("a", "Ww"), "test_id"), an.facts(ep("b", "wTW"), "test_multi"), an.facts(ep("c", "TT"), "mbppplus")]
+    out = an.cross(single, multi, refs)
+    assert set(out) == {"test_id", "test_multi", "mbppplus", "kodcode"}
+    assert (out["test_id"]["diff"], out["test_multi"]["diff"], out["mbppplus"]["diff"]) == (0.0, 1.0, 0.0)
+    assert (out["kodcode"]["diff"], out["kodcode"]["tasks"], out["kodcode"]["units"], out["kodcode"]["reading"]) == (0.5, 2, 1, "better")
+    assert out["test_id"]["reading"] == "equivalent"
+    assert an.cross(single[:2], multi[2:], refs) == {}
+
+
+def test_same_start_pairs_episodes_by_position_when_the_first_writes_agree():
+    def row(task, acts, code, i, file="test_id"):
+        e = ep(task, acts)
+        e["turns"][0]["code"] = code
+        return an.facts(e, file, i)
+    refs = {"a": "kodcode/1", "b": "kodcode/2"}
+    full = [row("a", "wTW", "x", 0), row("a", "wTw", "y", 1), row("b", "wTW", "z", 2), row("b", "WT", "ok", 3)]
+    counts = [row("a", "wTw", "x", 0), row("a", "wTw", "y", 1), row("b", "wTW", "z", 2), row("b", "WT", "ok", 3)]
+    out = an.same_start(counts, full, refs)
+    assert (out["episodes"], out["same_first_write"], out["pairs"], out["units"]) == (4, 1.0, 3, 2)
+    assert (out["diff"], out["a"], out["b"]) == (pytest.approx(-1 / 3), pytest.approx(1 / 3), pytest.approx(2 / 3))
+    assert (out["lo"], out["hi"], out["reading"]) == (-0.5, 0.0, "no_drop_shown")
+    assert an.same_start([row("a", "wTw", "other", 0)] + counts[1:], full, refs) == {"episodes": 4, "same_first_write": 0.75}
+    assert an.same_start(counts, [], refs) is None
+    assert an.same_start([row("a", "wTw", "x", 0, "mbppplus")], [row("a", "wTW", "x", 0, "mbppplus")], refs) is None
+    assert an.same_start([an.facts(ep("a", "wT"), "test_id", 0)], [an.facts(ep("a", "wT"), "test_id", 0)], refs) == {"episodes": 1, "same_first_write": 0.0}
