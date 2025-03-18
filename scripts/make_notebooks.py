@@ -354,6 +354,21 @@ def nb05(commit):
     return notebook(commit, "nb05", "nb05: single-turn baselines, single-turn GRPO and counts-only feedback", intro, stages)
 
 
+def nb06(commit):
+    flag = " --no-example"
+    stages = [("s1_base_noexample", "evaluate the untrained 1.5B in multi-turn mode with the system prompt that has no "
+               "example reply, on every held-out file, k=4 (about 2.75 h)",
+               evaluate("s1_base_noexample", "base_noexample", flags=flag)),
+              ("s2_grpo_noexample", "evaluate the GRPO adapter of nb02 the same way (about 1.5 h)",
+               evaluate("s2_grpo_noexample", "grpo_multi_s0_noexample", "$D/runs/grpo/multi_s0/adapter_step100", flag))]
+    intro = ("Control for the multi-turn prompt. The untrained model and the GRPO adapter of nb02 are evaluated in "
+             "multi-turn mode with the system prompt from which the example reply is removed. Everything else is the "
+             "standard evaluation.\n\nRuntime: L4. Use Run all. It needs the adapter of nb02 on Drive. Finished stages "
+             "and finished evaluation files are skipped, so after a disconnect reconnect and use Run all again.\n\n"
+             "It only writes under `MyDrive/mini-swe-rl` and on the runtime's local disk.")
+    return notebook(commit, "nb06", "nb06: multi-turn prompt without the example", intro, stages)
+
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -366,7 +381,8 @@ def main():
                      ("nb02_grpo.ipynb", nb02(args.commit)),
                      ("nb03_rft.ipynb", nb03(args.commit)),
                      ("nb04_grpo_submit.ipynb", nb04(args.commit)),
-                     ("nb05_baselines_ablations.ipynb", nb05(args.commit))):
+                     ("nb05_baselines_ablations.ipynb", nb05(args.commit)),
+                     ("nb06_noexample_prompt.ipynb", nb06(args.commit))):
         (out / name).write_text(json.dumps(nb, indent=1) + "\n", encoding="utf-8")
         print("wrote", out / name)
 
