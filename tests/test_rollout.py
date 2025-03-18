@@ -93,6 +93,13 @@ def test_grade_writes_marks_each_write():
     assert [t.get("hidden_ok") for t in e["turns"]] == [False, True, None]
 
 
+def test_example_option_reaches_the_prompt():
+    tok = CharTok()
+    full, bare = [tok.decode(rollout([TASK], scripted(["<submit/>"], tok), tok, example=x)[0]["ids"]) for x in (True, False)]
+    assert "Example of one reply:" in full and "Example of one reply:" not in bare
+    assert bare.count("<|im_start|>system") == 1 and "You have at most 8 actions" in bare
+
+
 def test_many_episodes_in_lockstep():
     tok = CharTok()
     eps = rollout([TASK] * 6, scripted([FIX, "<submit/>"], tok), tok)

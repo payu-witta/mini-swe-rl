@@ -24,6 +24,7 @@ def main():
     ap.add_argument("--top-p", type=float, default=0.95)
     ap.add_argument("--mode", default="multi", choices=["multi", "single"])
     ap.add_argument("--feedback", default="full", choices=["full", "counts"])
+    ap.add_argument("--no-example", action="store_true")
     ap.add_argument("--max-turns", type=int, default=8)
     ap.add_argument("--max-tokens", type=int, default=1024)
     ap.add_argument("--max-len", type=int, default=8192)
@@ -55,7 +56,7 @@ def main():
     for path, tasks, dst in todo:
         t0 = time.time()
         eps = rollout([t for t in tasks for _ in range(args.k)], gen, tok, args.max_turns, args.max_tokens, args.max_len,
-                      args.mode, args.feedback, grade_writes=args.grade_writes)
+                      args.mode, args.feedback, grade_writes=args.grade_writes, example=not args.no_example)
         secs = time.time() - t0
         if args.save_tokens != "none":
             with open(out / f"{dst.stem}.tokens.jsonl", "w", encoding="utf-8") as f:

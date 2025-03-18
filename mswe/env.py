@@ -34,6 +34,8 @@ def total(xs):
 
 You have at most {max_turns} actions. When you run out, the current solution.py is graded."""
 
+SYSTEM_NOEXAMPLE = SYSTEM.replace(SYSTEM[SYSTEM.index("Example of one reply:"):SYSTEM.index("You have at most")], "")
+
 SYSTEM_SINGLE = """You are an expert Python developer. The repository contains one file, `solution.py`, which is meant to implement the task below, but it has a bug and some tests fail. Find and fix the bug.
 
 Reason briefly, then end your reply with the complete fixed file in this format:
@@ -103,8 +105,8 @@ def format_tests(task, result, feedback="full"):
 
 
 class Episode:
-    def __init__(self, task, max_turns=8, mode="multi", feedback="full"):
-        self.task, self.max_turns, self.mode, self.feedback = task, max_turns, mode, feedback
+    def __init__(self, task, max_turns=8, mode="multi", feedback="full", example=True):
+        self.task, self.max_turns, self.mode, self.feedback, self.example = task, max_turns, mode, feedback, example
         self.code = task["buggy"]
         self.turns = []
         self.done = False
@@ -112,7 +114,8 @@ class Episode:
         self.end_reason = None
 
     def messages(self):
-        system = SYSTEM_SINGLE if self.mode == "single" else SYSTEM.format(max_turns=self.max_turns)
+        multi = SYSTEM if self.example else SYSTEM_NOEXAMPLE
+        system = SYSTEM_SINGLE if self.mode == "single" else multi.format(max_turns=self.max_turns)
         return [{"role": "system", "content": system},
                 {"role": "user", "content": USER.format(prompt=self.task["prompt"], code=self.code.rstrip("\n"))}]
 

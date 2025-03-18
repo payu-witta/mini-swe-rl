@@ -1,4 +1,6 @@
-from mswe.env import Episode, format_tests, parse_action
+import hashlib
+
+from mswe.env import SYSTEM, Episode, format_tests, parse_action
 
 TASK = {
     "id": "t/1", "source": "toy", "split": "test", "entry": "f", "prompt": "Return x doubled.",
@@ -92,6 +94,23 @@ def test_single_mode_ends_after_one_reply():
     e = Episode(TASK, mode="single")
     e.act(FIX)
     assert e.done and e.code == TASK["reference"]
+
+
+def test_default_prompt_is_unchanged_and_keeps_the_example():
+    assert hashlib.sha256(SYSTEM.encode()).hexdigest()[:16] == "94411530366c1469"
+    full = Episode(TASK).messages()[0]["content"]
+    assert full == SYSTEM.format(max_turns=8) and "def total(xs):" in full
+
+
+def test_example_option_removes_only_the_example_block():
+    full = Episode(TASK).messages()[0]["content"]
+    bare = Episode(TASK, example=False).messages()[0]["content"]
+    start, end = full.index("Example of one reply:"), full.index("You have at most")
+    assert bare == full[:start] + full[end:]
+    assert "Example" not in bare and "total" not in bare and "\n\n\n" not in bare
+    assert all(s in bare for s in ("<run_tests/>", "<write>", "<submit/>", "You have at most 8 actions"))
+    assert Episode(TASK, example=False).messages()[1] == Episode(TASK).messages()[1]
+    assert Episode(TASK, mode="single", example=False).messages() == Episode(TASK, mode="single").messages()
 
 
 def test_jobs_use_the_right_suites():

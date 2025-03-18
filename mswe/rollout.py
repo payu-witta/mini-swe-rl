@@ -16,9 +16,9 @@ class ChatTokens:
 
 
 def rollout(tasks, generate, tok, max_turns=8, max_tokens=1024, max_len=8192, mode="multi", feedback="full",
-            grade_writes=False, workers=None):
+            grade_writes=False, workers=None, example=True):
     ct = ChatTokens(tok)
-    eps = [Episode(t, max_turns, mode, feedback) for t in tasks]
+    eps = [Episode(t, max_turns, mode, feedback, example) for t in tasks]
     ids = [ct.prompt(e.messages()) for e in eps]
     mask = [[0] * len(x) for x in ids]
     while True:
