@@ -369,6 +369,51 @@ def nb06(commit):
     return notebook(commit, "nb06", "nb06: multi-turn prompt without the example", intro, stages)
 
 
+def nb07(commit):
+    single = " --mode single"
+    stages = []
+    for n, seed in ((1, 1), (3, 2)):
+        train, test = f"s{n}_grpo_single_s{seed}", f"s{n + 1}_grpo_single_s{seed}_eval"
+        stages += [(train, f"GRPO with single-turn episodes, seed {seed}, 100 steps of 16 tasks x 8 (about 1.5 h, resumes "
+                    "from the last 10-step checkpoint)", grpo(train, f"single_s{seed}", f"{single} --seed {seed}")),
+                   (test, f"evaluate the seed {seed} adapter with the single-turn prompt on every held-out file, k=4 "
+                    "(about 20 min)",
+                    evaluate(test, f"grpo_single_s{seed}", f"$D/runs/grpo/single_s{seed}/adapter_step100", single))]
+    intro = ("Two more seeds of the single-turn GRPO run of nb05. Each run is identical to it except for the seed, and each "
+             "step 100 adapter is evaluated with the single-turn prompt on every held-out file.\n\nRuntime: L4. Use Run "
+             "all. Finished stages and finished evaluation files are skipped, and training resumes from its last "
+             "checkpoint, so after a disconnect reconnect and use Run all again.\n\n"
+             "It only writes under `MyDrive/mini-swe-rl` and on the runtime's local disk.")
+    return notebook(commit, "nb07", "nb07: two more seeds of single-turn GRPO", intro, stages)
+
+
+def nb08(commit):
+    single = " --mode single"
+    teacher = " --model Qwen/Qwen2.5-Coder-7B-Instruct --gpu-mem 0.9" + single
+    stages = [("s1_rft_single_sample", "sample the base 1.5B 4 times per training task with the single-turn prompt at T=1.0 "
+               "and keep the solved episodes (about 50 min, 6 resumable shards)",
+               sample("s1_rft_single_sample", "base_single_t1", single)),
+              ("s2_rft_single_train", "fine-tune a LoRA on up to 2 solved episodes per task, 2 epochs (about 1 h)",
+               sft("s2_rft_single_train", "rft_single_s0", "base_single_t1")),
+              ("s3_rft_single_eval", "evaluate that adapter with the single-turn prompt on every held-out file, k=4 "
+               "(about 30 min)", evaluate("s3_rft_single_eval", "rft_single_s0", "$D/runs/sft/rft_single_s0/adapter", single)),
+              ("s4_teacher_sample", "sample Qwen2.5-Coder-7B-Instruct the same way and keep the solved episodes "
+               "(about 1.7 h, 6 resumable shards)", sample("s4_teacher_sample", "teacher7b_single_t1", teacher)),
+              ("s5_distill_train", "fine-tune a LoRA on the 1.5B on up to 2 solved teacher episodes per task, 2 epochs "
+               "(about 1.3 h)", sft("s5_distill_train", "distill7b_single_s0", "teacher7b_single_t1")),
+              ("s6_distill_eval", "evaluate that adapter with the single-turn prompt on every held-out file, k=4 "
+               "(about 30 min)",
+               evaluate("s6_distill_eval", "distill7b_single_s0", "$D/runs/sft/distill7b_single_s0/adapter", single))]
+    intro = ("Two supervised controls under the single-turn prompt, built with the recipe of nb03. First rejection-sampling "
+             "fine-tuning: the base 1.5B samples the training tasks, and a LoRA is fine-tuned on its solved episodes. Then "
+             "distillation: Qwen2.5-Coder-7B-Instruct samples the same tasks, and a LoRA on the 1.5B is fine-tuned on the "
+             "teacher's solved episodes. Both adapters are evaluated with the single-turn prompt on every held-out "
+             "file.\n\nRuntime: L4. Use Run all. Finished stages, finished shards and finished evaluation files are "
+             "skipped. A fine-tuning stage that was interrupted starts again from its first step.\n\n"
+             "It only writes under `MyDrive/mini-swe-rl` and on the runtime's local disk.")
+    return notebook(commit, "nb08", "nb08: single-turn RFT and distillation from the 7B model", intro, stages)
+
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -382,7 +427,9 @@ def main():
                      ("nb03_rft.ipynb", nb03(args.commit)),
                      ("nb04_grpo_submit.ipynb", nb04(args.commit)),
                      ("nb05_baselines_ablations.ipynb", nb05(args.commit)),
-                     ("nb06_noexample_prompt.ipynb", nb06(args.commit))):
+                     ("nb06_noexample_prompt.ipynb", nb06(args.commit)),
+                     ("nb07_single_turn_seeds.ipynb", nb07(args.commit)),
+                     ("nb08_single_turn_sft_controls.ipynb", nb08(args.commit))):
         (out / name).write_text(json.dumps(nb, indent=1) + "\n", encoding="utf-8")
         print("wrote", out / name)
 
