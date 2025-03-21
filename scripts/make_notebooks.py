@@ -414,6 +414,18 @@ def nb08(commit):
     return notebook(commit, "nb08", "nb08: single-turn RFT and distillation from the 7B model", intro, stages)
 
 
+def nb09(commit):
+    stages = [("s1_grpo_submit_s1", "GRPO with the submit reward, multi-turn, seed 1, 100 steps of 16 tasks x 8 (about 3.7 h, "
+               "resumes from the last 10-step checkpoint)", grpo("s1_grpo_submit_s1", "submit_s1", " --reward submit --seed 1")),
+              ("s2_grpo_submit_s1_eval", "evaluate the step 100 adapter on every held-out file, k=4 (about 35 min)",
+               evaluate("s2_grpo_submit_s1_eval", "grpo_submit_s1", "$D/runs/grpo/submit_s1/adapter_step100"))]
+    intro = ("A second seed of the GRPO run with the submit reward of nb04. The run is identical to it except for the seed, "
+             "and the step 100 adapter is evaluated on every held-out file exactly as in nb04.\n\nRuntime: L4. Use Run all. "
+             "Checkpoints go to Drive every 10 steps, so after a disconnect reconnect and use Run all again to resume.\n\n"
+             "It only writes under `MyDrive/mini-swe-rl` and on the runtime's local disk.")
+    return notebook(commit, "nb09", "nb09: second seed of the GRPO run with the submit reward", intro, stages)
+
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -429,7 +441,8 @@ def main():
                      ("nb05_baselines_ablations.ipynb", nb05(args.commit)),
                      ("nb06_noexample_prompt.ipynb", nb06(args.commit)),
                      ("nb07_single_turn_seeds.ipynb", nb07(args.commit)),
-                     ("nb08_single_turn_sft_controls.ipynb", nb08(args.commit))):
+                     ("nb08_single_turn_sft_controls.ipynb", nb08(args.commit)),
+                     ("nb09_grpo_submit_seed1.ipynb", nb09(args.commit))):
         (out / name).write_text(json.dumps(nb, indent=1) + "\n", encoding="utf-8")
         print("wrote", out / name)
 
