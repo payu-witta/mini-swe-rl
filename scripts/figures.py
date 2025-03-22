@@ -9,9 +9,18 @@ from matplotlib.patches import Patch
 
 from scripts.analyze import FILES, LABELS, POPULATIONS
 
-NAMES = {"base": "Base", "rft_s0": "RFT", "grpo_multi_s0": "GRPO"}
-RUNS = {"grpo_multi_s0": "multi_s0"}
-GAIN_PAIRS = ["grpo_multi_s0 vs base", "rft_s0 vs base", "grpo_multi_s0 vs rft_s0"]
+NAMES = {"base": "Base", "base_single": "Base, single-turn", "base_noexample": "Base, no example", "rft_s0": "RFT",
+         "rft_s0_single": "RFT, single-turn", "grpo_multi_s0": "GRPO A", "grpo_multi_s0_single": "GRPO A, single-turn",
+         "grpo_multi_s0_noexample": "GRPO A, no example", "grpo_multi_s0_counts": "GRPO A, counts only",
+         "grpo_single_s0": "Single-turn GRPO", "grpo_submit_s0": "Option B", "rft_single_s0": "RFT trained single-turn",
+         "distill7b_single_s0": "Distilled from 7B", "grpo_single_s1": "Single-turn GRPO, seed 1",
+         "grpo_single_mean": "Single-turn GRPO, seed mean", "grpo_submit_s1": "Option B, seed 1"}
+RUNS = {"grpo_multi_s0": "multi_s0", "grpo_single_s0": "single_s0", "grpo_submit_s0": "submit_s0"}
+BASES = ["base", "base_single", "base_noexample"]
+MAIN = ["base_single", "base_noexample", "rft_s0", "grpo_multi_s0", "grpo_single_s0", "grpo_submit_s0"]
+GAIN_PAIRS = ["grpo_multi_s0 vs base_noexample", "grpo_submit_s0 vs grpo_multi_s0", "grpo_multi_s0_counts vs grpo_multi_s0"]
+POOLED = {"recovery": "Recovery", "attempt": "Attempt rate", "recovery_given_attempt": "Recovery after an attempt"}
+ENDS = ["Solved, submitted", "Solved, not submitted", "Unsolved, submitted", "Unsolved, not submitted"]
 MODEL_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 MARKERS = "osD^vPX"
 PART_COLORS = ["#008a17", "#6a4ce2", "#ec4647", "#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#8a8a8a"]
@@ -49,6 +58,15 @@ def dots(ax, groups, look):
     ax.grid(axis="x", visible=False)
 
 
+def multi_turn(files):
+    return any(files[f]["turns"] > 1 for f in FILES if f in files)
+
+
+def ends(d):
+    solved, both, sub = d["solve"], d["submitted_solve"], d["submit"]
+    return [100 * v for v in (both, solved - both, sub - both, 1 - solved - sub + both)]
+
+
 def val_curves(runs, look, out):
     fig, ax = plt.subplots(figsize=(6.4, 4), layout="constrained")
     for m, path in runs.items():
@@ -78,6 +96,18 @@ def solve_by_file(models, alt, look, sub, out, name="solve_by_file.png", title="
     save(fig, out, name, title, sub, handles)
 
 
+def recovery(models, sub, out):
+    styles = {k: {"label": v, "color": MODEL_COLORS[i], "marker": MARKERS[i]} for i, (k, v) in enumerate(POOLED.items())}
+    groups = [(NAMES.get(m, m), {k: (*d["pooled"]["kodcode"][k][:3], None) for k in POOLED if d["pooled"]["kodcode"][k]})
+              for m, d in models.items() if "pooled" in d]
+    fig, ax = plt.subplots(figsize=(max(7, 1.1 * len(groups) + 1.5), 4.2), layout="constrained")
+    dots(ax, groups, styles)
+    ax.set_ylabel("Percent of episodes with a wrong first write")
+    handles = [Line2D([], [], ls="", ms=7, **s) for s in styles.values()]
+    sub = sub + ", three KodCode test files pooled, 95% CI over references"
+    save(fig, out, "recovery.png", "After a wrong first write: second attempts and recovery", sub, handles)
+
+
 def anytime(models, look, sub, out):
     fig, axes = plt.subplots(1, len(FILES), figsize=(2.4 * len(FILES), 3.7), sharey=True, layout="constrained", squeeze=False)
     for ax, f in zip(axes[0], FILES):
@@ -96,7 +126,7 @@ def anytime(models, look, sub, out):
 
 def stacked(models, look, sub, out, kind):
     acts = kind == "actions"
-    labels = list(ACTIONS.values()) if acts else [k.replace("_", " ") for k in OUTCOMES]
+    labels = {"actions": list(ACTIONS.values()), "endings": ENDS}.get(kind) or [k.replace("_", " ") for k in OUTCOMES]
     fig, axes = plt.subplots(1, len(FILES), figsize=(2.4 * len(FILES), 1.7 + 0.3 * len(look)), sharex=True, sharey=True, layout="constrained", squeeze=False)
     for ax, f in zip(axes[0], FILES):
         for y, m in enumerate(look):
@@ -105,6 +135,8 @@ def stacked(models, look, sub, out, kind):
                 continue
             if acts:
                 vals = [d[k] for k in ACTIONS]
+            elif kind == "endings":
+                vals = ends(d)
             else:
                 vals = [100 * d["solve"]] + [100 * d["failures"].get(k, {"episodes": 0})["episodes"] / d["episodes"] for k in OUTCOMES[1:]]
             left = 0
@@ -121,7 +153,8 @@ def stacked(models, look, sub, out, kind):
     ax.set_xlim(0, 9.6 if acts else 100)
     ax.set_xticks(range(0, 9, 2) if acts else range(0, 101, 25))
     axes[0][len(FILES) // 2].set_xlabel("Mean actions per episode" if acts else "Share of episodes (%)")
-    title = "Mean actions per episode by type" if acts else "How episodes end: solved share and failure categories"
+    titles = {"actions": "Mean actions per episode by type", "endings": "How episodes end: solved or not, submitted or not"}
+    title = titles.get(kind, "How episodes end: solved share and failure categories")
     save(fig, out, f"{kind}.png", title, sub, [Patch(color=c, label=n) for c, n in zip(PART_COLORS, labels)])
 
 
@@ -193,15 +226,20 @@ def main():
     sub = "All tasks, as originally run" if pop == "all" else f"{pop.capitalize()} subset (code similarity to train below {POPULATIONS[pop]})"
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    pick = lambda names: {m: look[m] for m in names if m in look}
+    multi = pick([m for m in models if multi_turn(models[m])])
     runs = {m: Path(args.runs) / r / "val.jsonl" for m, r in RUNS.items() if m in look}
     runs = {m: p for m, p in runs.items() if p.exists()}
     if runs:
         val_curves(runs, look, out)
     alt = None if pop == "all" else summary["all"]["models"]
     solve_by_file(models, alt, look, sub, out)
-    anytime(models, look, sub, out)
-    stacked(models, look, sub, out, "actions")
-    families(models, look, sub, out)
+    solve_by_file(models, alt, pick(BASES), sub, out, "baselines.png", "The untrained model under its three protocols")
+    anytime(models, multi, sub, out)
+    stacked(models, multi, sub, out, "actions")
+    stacked(models, multi, sub, out, "endings")
+    recovery({m: models[m] for m in multi}, sub, out)
+    families(models, pick(MAIN), sub, out)
     gain_split(summary[pop]["pairs"], sub, out)
     stacked(models, look, sub, out, "failures")
 
