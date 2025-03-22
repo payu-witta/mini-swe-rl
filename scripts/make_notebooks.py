@@ -145,7 +145,7 @@ with open(f'{{m}}/done.ok', 'w') as f:
     f.write('\\n'.join(lines) + '\\n')
 print('\\n'.join(lines))
 drive.flush_and_unmount()
-print('DONE: you can disconnect and delete the runtime')
+print('ALL DONE: disconnect and delete the runtime')
 """
 
 EVAL_FILES = "$B/val.jsonl $B/test_id.jsonl $B/test_heldout_ops.jsonl $B/test_multi.jsonl $B/mbppplus.jsonl $B/humanevalfix.jsonl"
@@ -426,7 +426,6 @@ def nb09(commit):
     return notebook(commit, "nb09", "nb09: second seed of the GRPO run with the submit reward", intro, stages)
 
 
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--commit", required=True)
@@ -434,10 +433,8 @@ def main():
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(exist_ok=True)
-    for name, nb in (("nb01_benchmark_base.ipynb", nb01(args.commit)),
-                     ("nb02_grpo.ipynb", nb02(args.commit)),
-                     ("nb03_rft.ipynb", nb03(args.commit)),
-                     ("nb04_grpo_submit.ipynb", nb04(args.commit)),
+    for name, nb in (("nb01_benchmark_base.ipynb", nb01(args.commit)), ("nb02_grpo.ipynb", nb02(args.commit)),
+                     ("nb03_rft.ipynb", nb03(args.commit)), ("nb04_grpo_submit.ipynb", nb04(args.commit)),
                      ("nb05_baselines_ablations.ipynb", nb05(args.commit)),
                      ("nb06_noexample_prompt.ipynb", nb06(args.commit)),
                      ("nb07_single_turn_seeds.ipynb", nb07(args.commit)),
