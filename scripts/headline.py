@@ -5,6 +5,7 @@ from pathlib import Path
 from scripts.analyze import FILES, LABELS
 
 BASES = {"base": "multi-turn with the example", "base_single": "single-turn", "base_noexample": "multi-turn without the example"}
+VARIANTS = {"rft_s0_single"}
 ROWS = [
     ("base", "Untrained, multi-turn with the example", None),
     ("base_single", "Untrained, single-turn", None),
@@ -59,7 +60,7 @@ def tables(summary, pop="clean", other="all"):
               "Same-protocol: both models under one prompt other than the original multi-turn one, smallest over the prompts measured.", "",
               "| model | lead | " + " | ".join(LABELS[f] for f in FILES) + " |", "|---" * (len(FILES) + 2) + "|"]
     for name, label, slot in ROWS:
-        if name in BASES:
+        if name in BASES or name in VARIANTS:
             continue
         for kind, cands in (("system-level", [(name, b) for b in BASES]), ("same-protocol", SAME.get(name, []))):
             if name not in m:
