@@ -35,7 +35,7 @@ def save(fig, out, name, title, sub, handles=()):
     fig.text(0.12 / w, 1 - 0.08 / h, title, va="top", fontsize=12, fontweight="bold")
     fig.text(0.12 / w, 1 - 0.34 / h, sub, va="top", color=MUTED)
     if handles:
-        fig.legend(handles=handles, loc="outside lower center", ncols=len(handles))
+        fig.legend(handles=handles, loc="outside lower center", ncols=min(len(handles), 5))
     fig.get_layout_engine().set(rect=(0, 0, 1, 1 - 0.6 / h), wspace=0.04)
     fig.savefig(out / name)
     plt.close(fig)
