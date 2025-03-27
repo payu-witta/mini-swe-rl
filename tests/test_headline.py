@@ -39,4 +39,5 @@ def test_tables_mark_missing_runs_and_unmeasured_leads():
     assert "| Option B, multi-turn | same-protocol | not measured |" in text
     assert "| RFT trained single-turn | system-level | pending W6 |" in text
     assert "| RFT, multi-turn | " + " | ".join(["not run"] * len(FILES)) + " |" in text
+    assert hl.NOT_RUN in text
     assert "| RFT, single-turn prompt | system-level |" not in text
